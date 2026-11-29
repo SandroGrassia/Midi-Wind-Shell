@@ -1,13 +1,14 @@
 /*
-   LILLA Audio Sampler
+   Midi Wind Shell
    Author: Sandro Grassia (info@lillasampler.it)
-   www.lillasampler.com
 */
+
 #pragma once
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
+
 constexpr int HIGH = 1, LOW = 0, INPUT = 0, OUTPUT = 1;
 extern int analog_inputs[16], digital_inputs[16];
 extern unsigned long fake_time;

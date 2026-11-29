@@ -39,7 +39,15 @@ A five-way joystick selects the root note and note cluster. It also lets you con
 <img width="400" src="doc/assets/images/joystick.jpg">
 </p>
 
-## R3.5 Y26 ? 2026-11-27
+## v3.6 - 2026-11-29
+
+The release identifier is defined in `include/config.h`. Download [v3.6.hex](firmware/v3.6.hex) for Arduino Mini ATmega168.
+
+The setup menu now has a fourth item, `CC7 min`. Use Up/Down to select it, Left/Right to change the value from 0 to 127, and the center button to exit. The default is 0; the setting is kept until power-off and is not saved to EEPROM. All outgoing CC7 messages respect this minimum, including setup and playback resets. Other MIDI controllers and Note Off velocities are unaffected.
+
+The 100 ms fade has been removed from the current source. When breath reaches zero, the controller immediately sends the selected CC7 minimum followed by Note Off for every active note on its original channel. Breath detection remains independent of the CC7 minimum. A nonzero minimum allows the synthesizer's own release envelope to remain audible.
+
+## R3.5 Y26 - 2026-11-27
 
 The release identifier is defined in `include/config.h`. The compiled firmware for Arduino Mini ATmega168 is [R3.5_Y26.hex](firmware/R3.5_Y26.hex).
 
@@ -52,11 +60,9 @@ The release identifier is defined in `include/config.h`. The compiled firmware f
 - Preserved startup breath calibration when entering setup, made joystick repeat timing rollover-safe, and fitted all four chord intervals on the LCD.
 - Reduced static RAM usage to 714 bytes out of 1024, compared with 795 bytes in the reviewed working copy.
 
-When breath reaches zero, CC7 fades from its last transmitted value to zero over 100 ms, then all active notes receive Note Off. The fade runs without blocking sensor and joystick processing. A new breath during the fade closes the previous notes before starting the new ones. Setup immediately sends Note Off and resets playback state.
-
 ### Regression checks
 
-The host tests compile the actual firmware against simulated Arduino inputs and capture outgoing MIDI bytes. They cover repeated joystick selection, exact Note Off matching, all 8,320 root/chord combinations, the 100 ms volume fade and Note Off ordering, rapid reattack, menu navigation, channel configuration, and playback after setup.
+The host tests compile the actual firmware against simulated Arduino inputs and capture outgoing MIDI bytes. They cover repeated joystick selection, exact Note Off matching, all 8,320 root/chord combinations, immediate breath-end CC7/Note Off ordering, CC7 minimum bounds and menu controls, rapid reattack, menu navigation, channel configuration, and playback after setup.
 
 From the repository root with a C++11 compiler:
 
@@ -87,7 +93,7 @@ On Windows, if PlatformIO is installed in its default location but `pio` is not 
 
 ## Technical overview
 
-The controller reads an optical breath sensor, a soft potentiometer, and a five-way joystick. It maps the breath sensor reading to a 7-bit value from 0 to 127 (128 levels), which controls MIDI volume (Control Change 7). A value of 3 or higher triggers a Note On for the selected root note and chord; before that, the controller sends Note Off for the exact notes previously transmitted, on their original MIDI channel. Joystick changes affect the next attack without overwriting that active-note snapshot. Chord tones above MIDI note 127 are omitted. When the breath value falls below 1, the controller starts a 100 ms linear CC7 fade from the last transmitted volume. At the end of the fade it sends CC7 = 0 followed by Note Off for all active notes on their original channel. A new breath can interrupt the fade: the old notes are closed before the new attack. The soft potentiometer controls pitch bend, while the joystick selects the root note and chord and provides access to the MIDI channel, pitch-bend range, and message resolution settings. MIDI data is sent over the serial port at 31,250 baud to an external synthesizer. An 8x2 LCD with a parallel interface displays breath level, pitch bend, and setup information.
+The controller reads an optical breath sensor, a soft potentiometer, and a five-way joystick. It maps the breath sensor reading to a 7-bit value from 0 to 127 (128 levels), which controls MIDI volume (Control Change 7). A value of 3 or higher triggers a Note On for the selected root note and chord; before that, the controller sends Note Off for the exact notes previously transmitted, on their original MIDI channel. Joystick changes affect the next attack without overwriting that active-note snapshot. Chord tones above MIDI note 127 are omitted. When the breath value falls below 1, the controller immediately sends the configured CC7 minimum followed by Note Off for all active notes on their original channel, without a fade or delay. The soft potentiometer controls pitch bend, while the joystick selects the root note and chord and provides access to the MIDI channel, pitch-bend range, and message resolution settings. MIDI data is sent over the serial port at 31,250 baud to an external synthesizer. An 8x2 LCD with a parallel interface displays breath level, pitch bend, and setup information.
 
 ### Power-on calibration
 

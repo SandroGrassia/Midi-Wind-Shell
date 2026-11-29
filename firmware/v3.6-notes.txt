@@ -1,0 +1,9 @@
+v3.6
+
+Adds a fourth setup item, CC7 min, adjustable from 0 to 127 with Left/Right. Up/Down selects the menu item and the center button exits setup. The default is 0; the setting lasts until power-off and is not saved to EEPROM.
+
+All outgoing CC7 messages respect the selected minimum, including playback and setup resets. A nonzero minimum lets the synthesizer retain an audible release envelope after Note Off.
+
+Removes the 100 ms volume fade. When breath ends, the controller immediately sends the configured CC7 minimum followed by Note Off for all active notes on their original channel. Breath detection remains independent of the volume minimum.
+
+Includes v3.6.hex for Arduino Mini ATmega168. Validated with a PlatformIO AVR build and host regression tests covering CC7 minimum bounds, menu navigation, immediate Note Off ordering and all 8,320 root/chord combinations. Physical sensor and synthesizer behavior has not been tested.

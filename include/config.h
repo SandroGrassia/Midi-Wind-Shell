@@ -1,8 +1,7 @@
 /*
-   LILLA Audio Sampler
+   Midi Wind Shell
    Author: Sandro Grassia (info@lillasampler.it)
-   www.lillasampler.com
 */
 #pragma once
 
-constexpr char release[] = "R3.5 Y26";
+constexpr char release[] = "v3.6";

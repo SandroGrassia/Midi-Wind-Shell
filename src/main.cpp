@@ -1,10 +1,9 @@
 /*
-   LILLA Audio Sampler
+   Midi Wind Shell
    Author: Sandro Grassia (info@lillasampler.it)
-   www.lillasampler.com
 */
-/*
 
+/*
 E-SHELL DUE
 Data: 27/11/2026
 
@@ -15,7 +14,6 @@ Aspetto:
         no wind
         |||
 Comandi: Sensore soffio (WIND), sensore Soft Pot (per Pitch Bend), Joystick 5 vie
-
 */
 
 #include "Constants.h"
@@ -52,13 +50,11 @@ uint8_t lsb = 0;              // byte LSB del Pitch_bend
 // Wind sensor (volume)
 constexpr int vol_pin = 4;     // volume (analog)
 constexpr int vol_upthr = 800; // soglia superiore del valore in ingresso del volume che da vol=127
-int wind_state = 0; // 0: idle, 1: blowing, 2: volume release
-constexpr unsigned long breath_release_ms = 100;
-unsigned long breath_release_started = 0;
-int breath_release_volume = 0;
+int wind_state = 0; // 0: idle, 1: blowing
 int vol_value = 0;
 int vol_value_0 = 0;
 int vol_value_offset = 0; // offset del sensore di pressione
+uint8_t cc7_min = 0; // minimum transmitted volume, adjustable in setup
 // Only Note_on/Note_off own this snapshot; joystick selection is independent.
 struct ActiveNotes
 {
@@ -225,7 +221,7 @@ void loop()
         Show_page(7); // visualizza volume
     }
 
-    // A new breath can interrupt the release, closing old notes before the attack.
+    // Start notes when breath crosses the attack threshold.
     if (wind_state != 1 && vol_value >= 3)
     {
         Note_off();
@@ -246,36 +242,15 @@ void loop()
     {
         if (vol_value == 0)
         {
-            wind_state = 2;
-            breath_release_started = millis();
-            breath_release_volume = vol_value_0;
+            Midi(176 + active_notes.channel, 7, cc7_min);
+            vol_value_0 = 0;
+            Note_off();
+            wind_state = 0;
         }
         else if (abs(vol_value - vol_value_0) > 5)
         {
             Midi(176 + midi, 7, vol_value);
             vol_value_0 = vol_value;
-        }
-    }
-
-    // Non-blocking 100 ms ramp from the last transmitted volume.
-    if (wind_state == 2)
-    {
-        const unsigned long elapsed = millis() - breath_release_started;
-        if (elapsed >= breath_release_ms)
-        {
-            Midi(176 + active_notes.channel, 7, 0);
-            vol_value_0 = 0;
-            Note_off();
-            wind_state = 0;
-        }
-        else
-        {
-            const int release_volume = (breath_release_volume * (breath_release_ms - elapsed) + breath_release_ms - 1) / breath_release_ms;
-            if (release_volume != vol_value_0)
-            {
-                Midi(176 + active_notes.channel, 7, release_volume);
-                vol_value_0 = release_volume;
-            }
         }
     }
 
@@ -522,7 +497,7 @@ bool Process_menu(void)
     }
     else if (digitalRead(down_pin) == LOW)
     {
-        if (menu < 3)
+        if (menu < 4)
         {
             ++menu;
         }
@@ -542,6 +517,10 @@ bool Process_menu(void)
         {
             pitch_bits = 7;
         }
+        if (menu == 4 && cc7_min > 0)
+        {
+            --cc7_min;
+        }
         changed = true;
     }
     else if (digitalRead(right_pin) == LOW)
@@ -558,6 +537,10 @@ bool Process_menu(void)
         {
             pitch_bits = 14;
         }
+        if (menu == 4 && cc7_min < 127)
+        {
+            ++cc7_min;
+        }
         changed = true;
     }
     if (changed)
@@ -569,8 +552,7 @@ bool Process_menu(void)
             Reset_pitch();
             Midi(176 + midi, 7, 0);
         }
-        Show_page(menu == 1 ? 11 : menu == 2 ? 2
-                                             : 3);
+        Show_page(menu == 1 ? 11 : menu == 2 ? 2 : menu == 3 ? 3 : 14);
     }
     return true;
 }
@@ -709,6 +691,13 @@ void Show_page(int page)
         lcd.print(" ");
         break;
 
+    case 14: // minimum CC7
+        lcd.clear();
+        lcd.print("CC7 min");
+        lcd.setCursor(0, 1);
+        lcd.print(cc7_min);
+        break;
+
     case 13:                 // notes on
         lcd.setCursor(0, 0); // (riga(dal basso verso l'alto), colonna (da sx a dx))
         lcd.print("*");
@@ -740,6 +729,11 @@ void Pitch_bar(void)
 
 void Midi(uint8_t cmd, uint8_t data1, uint8_t data2)
 {
+    // Apply the volume floor to every CC7 path, including setup and release.
+    if ((cmd & 0xF0) == 0xB0 && data1 == 7 && data2 < cc7_min)
+    {
+        data2 = cc7_min;
+    }
     Serial.write(cmd);   // Serial.print(cmd, BYTE);
     Serial.write(data1); // BYTE
     Serial.write(data2); // BYTE

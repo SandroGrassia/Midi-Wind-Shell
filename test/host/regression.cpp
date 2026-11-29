@@ -1,11 +1,12 @@
 /*
-   LILLA Audio Sampler
+   Midi Wind Shell
    Author: Sandro Grassia (info@lillasampler.it)
-   www.lillasampler.com
 */
+
 #include "Arduino.h"
 #include <cassert>
 #include <iostream>
+
 int analog_inputs[16] = {}, digital_inputs[16] = {};
 unsigned long fake_time = 0;
 SerialMock Serial;
@@ -53,55 +54,35 @@ int main()
         digital_inputs[up_pin] = HIGH;
         tick();
     }
+    Serial.bytes.clear();
     analog_inputs[vol_pin] = 0;
     tick();
-    Serial.bytes.clear();
     analog_inputs[vol_pin] = 100;
     tick();
     assert(message(128, 60, 0));
     assert(message(144, 62, 127));
     assert(!message(128, 61, 0));
 
-    // Release must ramp even below the deadband, then send zero before Note Off.
+    // Breath end bypasses the volume deadband and immediately closes the note.
     vol_value_0 = 4;
     analog_inputs[vol_pin] = 0;
     Serial.bytes.clear();
     tick();
-    assert(wind_state == 2 && active_notes.count == 1);
-    assert(Serial.bytes.empty());
-    tick(50);
-    assert(message(176, 7, 2));
-    assert(!message(128, 62, 0));
-    tick(49);
-    assert(message(176, 7, 1));
-    assert(active_notes.count == 1);
-    Serial.bytes.clear();
-    tick(1);
     assert((Serial.bytes == std::vector<uint8_t>{176, 7, 0, 128, 62, 0}));
     assert(wind_state == 0 && active_notes.count == 0);
     Serial.bytes.clear();
     tick(200);
     assert(Serial.bytes.empty());
 
-    // Full chord release: monotonic volume, no early Note Off, all tones closed.
+    // All chord tones close on the same loop; a new breath starts immediately.
     nota = 60;
     cluster = 41;
     analog_inputs[vol_pin] = 800;
     tick();
     assert(active_notes.count == 5);
     analog_inputs[vol_pin] = 0;
-    tick();
-    int previous_volume = 127;
-    for (int step = 0; step < 9; ++step)
-    {
-        Serial.bytes.clear();
-        tick(10);
-        assert(vol_value_0 < previous_volume && vol_value_0 > 0);
-        assert(active_notes.count == 5);
-        previous_volume = vol_value_0;
-    }
     Serial.bytes.clear();
-    tick(10);
+    tick();
     assert(Serial.bytes.size() == 18);
     assert(Serial.bytes[0] == 176 && Serial.bytes[1] == 7 && Serial.bytes[2] == 0);
     for (int n = 60; n <= 64; ++n)
@@ -109,22 +90,15 @@ int main()
         assert(message(128, n, 0));
     }
     assert(active_notes.count == 0);
-
-    // Rapid reattack cancels the old release deadline.
-    analog_inputs[vol_pin] = 100;
-    tick();
-    analog_inputs[vol_pin] = 0;
-    tick();
-    tick(50);
     analog_inputs[vol_pin] = 100;
     Serial.bytes.clear();
     tick();
-    assert(message(128, 60, 0) && message(144, 60, 127));
-    assert(Serial.bytes[0] == 128);
+    assert(message(144, 60, 127));
+    assert(!message(128, 60, 0));
+    assert(active_notes.count == 5 && wind_state == 1);
     Serial.bytes.clear();
     tick(100);
     assert(!message(128, 60, 0));
-    assert(active_notes.count == 5 && wind_state == 1);
     All_notes_off();
 
     // Note Off uses exact chord snapshot and original channel.
@@ -201,5 +175,60 @@ int main()
     assert(active_notes.count == 1 && wind_state == 1);
     All_notes_off();
     assert(active_notes.count == 0 && wind_state == 0 && vol_value_0 == 0);
-    std::cout << "PASS: note tracking, 100 ms release, reattack, 8320 root/chord combinations, menu, channel and pitch reset\n";
+    // Fourth menu item: navigation, single steps and both bounds.
+    center(false);
+    center(true);
+    center(false);
+    digital_inputs[down_pin] = LOW;
+    tick(201);
+    tick(201);
+    tick(201);
+    tick(201);
+    digital_inputs[down_pin] = HIGH;
+    assert(menu == 4);
+    digital_inputs[left_pin] = LOW;
+    tick(201);
+    assert(cc7_min == 0);
+    digital_inputs[left_pin] = HIGH;
+    digital_inputs[right_pin] = LOW;
+    tick(201);
+    assert(cc7_min == 1);
+    cc7_min = 126;
+    tick(201);
+    tick(201);
+    assert(cc7_min == 127);
+    digital_inputs[right_pin] = HIGH;
+    digital_inputs[left_pin] = LOW;
+    tick(201);
+    assert(cc7_min == 126);
+    digital_inputs[left_pin] = HIGH;
+    cc7_min = 20;
+    center(true);
+    assert(menu == 0);
+
+    // Low breath still triggers notes; breath end sends the floor before Note Off.
+    Serial.bytes.clear();
+    analog_inputs[vol_pin] = 100;
+    tick();
+    assert(message(177, 7, 20) && message(145, 60, 127));
+    analog_inputs[vol_pin] = 800;
+    tick();
+    analog_inputs[vol_pin] = 0;
+    Serial.bytes.clear();
+    tick();
+    assert((Serial.bytes == std::vector<uint8_t>{177, 7, 20, 129, 60, 0}));
+    assert(wind_state == 0 && active_notes.count == 0);
+
+    // Every channel honors the floor; other controllers and note velocities do not.
+    for (int channel = 0; channel < 16; ++channel)
+    {
+        Serial.bytes.clear();
+        Midi(176 + channel, 7, 0);
+        Midi(176 + channel, 6, 0);
+        Midi(128 + channel, 60, 0);
+        assert(message(176 + channel, 7, 20));
+        assert(message(176 + channel, 6, 0));
+        assert(message(128 + channel, 60, 0));
+    }
+    std::cout << "PASS: note tracking, release, reattack, 8320 root/chord combinations, menu, CC7 minimum, channel and pitch reset\n";
 }
