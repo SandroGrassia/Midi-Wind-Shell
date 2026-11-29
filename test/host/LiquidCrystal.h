@@ -8,6 +8,7 @@
 
 struct LiquidCrystal
 {
+    int bar_pixels = 0;
     LiquidCrystal(int, int, int, int, int, int, int)
     {
     }
@@ -27,7 +28,8 @@ struct LiquidCrystal
     void print(T)
     {
     }
-    void write(int)
+    void write(int value)
     {
+        bar_pixels += value;
     }
 };

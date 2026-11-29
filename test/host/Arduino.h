@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
+using std::min;
+using std::max;
 
 constexpr int HIGH = 1, LOW = 0, INPUT = 0, OUTPUT = 1;
 extern int analog_inputs[16], digital_inputs[16];

@@ -5,7 +5,7 @@
 </p>
 
 This wind MIDI controller is housed inside a shell. It was designed and built in 2011 using an Arduino Mini 04. Other microcontrollers may also work, provided they have at least two analog inputs and twelve digital GPIO pins.
-It can send a root note plus up to four additional notes to an external synthesizer.
+It can send a root note plus up to three additional notes (four notes in total) to an external synthesizer.
 
 Breath pressure controls the volume (MIDI CC 7), and the mouthpiece is mounted on top of the shell.
 <p align="center">
@@ -39,6 +39,16 @@ A five-way joystick selects the root note and note cluster. It also lets you con
 <img width="400" src="doc/assets/images/joystick.jpg">
 </p>
 
+## Current source changes (not yet released)
+
+The chord catalogue now contains single-note mode, twelve dyads, six triad types and ten four-note chord types with inversions. Playback is limited to four notes including the played root. Signed semitone distances support voicings below the root. See the [complete chord catalogue](doc/chord-catalogue.md) for selection IDs, intervals and LCD layout. This replaces the previous cluster numbering.
+
+The setup menu has five items: pitch-bend range, MIDI channel, pitch-bend format, `CC7 min`, and `culisse`. On the `culisse` page, Left selects `UP` (increasing soft-pot ADC raises pitch) and Right selects `DOWN` (increasing ADC lowers pitch). `DOWN` is the default. The pitch bar always retains at least one visible pixel column.
+
+Press the center button to exit setup and save all five settings to EEPROM. They are restored at power-on. Unchanged settings are not rewritten; an empty or invalid EEPROM record leaves the startup defaults in place. Powering off before exiting setup discards unsaved changes.
+
+During performance, pressure within 18 ADC counts of the current zero is automatically recalibrated after five seconds with a maximum spread of two ADC counts. Movement outside that tolerance restarts the interval; entering setup cancels it. Each automatic recalibration closes active notes on their original channel, sends individual Note Off messages for all 128 notes on the current MIDI channel, and resets CC7 to its configured minimum. The pressure baseline itself is recalibrated at startup and is not saved to EEPROM.
+
 ## v3.6 - 2026-11-29
 
 The release identifier is defined in `include/config.h`. Download [v3.6.hex](firmware/v3.6.hex) for Arduino Mini ATmega168.
@@ -62,7 +72,7 @@ The release identifier is defined in `include/config.h`. The compiled firmware f
 
 ### Regression checks
 
-The host tests compile the actual firmware against simulated Arduino inputs and capture outgoing MIDI bytes. They cover repeated joystick selection, exact Note Off matching, all 8,320 root/chord combinations, immediate breath-end CC7/Note Off ordering, CC7 minimum bounds and menu controls, rapid reattack, menu navigation, channel configuration, and playback after setup.
+The host tests compile the actual firmware against simulated Arduino inputs and capture outgoing MIDI bytes. They cover repeated joystick selection, exact Note Off matching, every MIDI root with every catalogue entry, immediate breath-end CC7/Note Off ordering, CC7 minimum bounds and menu controls, rapid reattack, menu navigation, channel configuration, and playback after setup.
 
 From the repository root with a C++11 compiler:
 
@@ -93,7 +103,7 @@ On Windows, if PlatformIO is installed in its default location but `pio` is not 
 
 ## Technical overview
 
-The controller reads an optical breath sensor, a soft potentiometer, and a five-way joystick. It maps the breath sensor reading to a 7-bit value from 0 to 127 (128 levels), which controls MIDI volume (Control Change 7). A value of 3 or higher triggers a Note On for the selected root note and chord; before that, the controller sends Note Off for the exact notes previously transmitted, on their original MIDI channel. Joystick changes affect the next attack without overwriting that active-note snapshot. Chord tones above MIDI note 127 are omitted. When the breath value falls below 1, the controller immediately sends the configured CC7 minimum followed by Note Off for all active notes on their original channel, without a fade or delay. The soft potentiometer controls pitch bend, while the joystick selects the root note and chord and provides access to the MIDI channel, pitch-bend range, and message resolution settings. MIDI data is sent over the serial port at 31,250 baud to an external synthesizer. An 8x2 LCD with a parallel interface displays breath level, pitch bend, and setup information.
+The controller reads an optical breath sensor, a soft potentiometer, and a five-way joystick. It maps the breath sensor reading to a 7-bit value from 0 to 127 (128 levels), which controls MIDI volume (Control Change 7). A value of 3 or higher triggers a Note On for the selected root note and chord; before that, the controller sends Note Off for the exact notes previously transmitted, on their original MIDI channel. Joystick changes affect the next attack without overwriting that active-note snapshot. Chord tones below MIDI note 0 or above 127 are omitted. When the breath value falls below 1, the controller immediately sends the configured CC7 minimum followed by Note Off for all active notes on their original channel, without a fade or delay. The soft potentiometer controls pitch bend, while the joystick selects the root note and chord and provides access to the MIDI channel, pitch-bend range, and message resolution settings. MIDI data is sent over the serial port at 31,250 baud to an external synthesizer. An 8x2 LCD with a parallel interface displays breath level, pitch bend, and setup information.
 
 ### Power-on calibration
 

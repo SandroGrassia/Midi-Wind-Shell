@@ -19,6 +19,7 @@ Comandi: Sensore soffio (WIND), sensore Soft Pot (per Pitch Bend), Joystick 5 vi
 #include "Constants.h"
 #include <Arduino.h>
 #include <LiquidCrystal.h>
+#include <EEPROM.h>
 
 // Release
 #include "config.h"
@@ -40,6 +41,7 @@ int pitch_value_10bit = 512;      // pitch Bend
 int pitch_value_10bit_base = 512; // pitch Bend precedente
 uint16_t pitch_range = 48;        // estensione totale in semitoni, deve essere pari
 uint16_t pitch_bits = 14;         // bit del messaggio Pitch Bend
+bool culisse_down = true; // DOWN: rising soft-pot ADC lowers pitch; UP: rising ADC raises pitch
 int pitch_sensor_value = 0;       // 0 <= pitch_sensor_value <= 1023 - valore di tensione rilevato sul sensore soft-touch
 int pitch_sensor_value_base = 0;
 int pitch_sensor_value_0 = 0; // valore di tensione iniziale rilevato sul sensore soft-touch
@@ -54,11 +56,18 @@ int wind_state = 0; // 0: idle, 1: blowing
 int vol_value = 0;
 int vol_value_0 = 0;
 int vol_value_offset = 0; // offset del sensore di pressione
+constexpr int wind_zero_threshold = 18; // ADC counts relative to the current zero, below note attack
+constexpr int wind_zero_tolerance = 2; // maximum ADC spread during the stable interval
+constexpr unsigned long wind_zero_duration_ms = 5000;
+bool wind_zero_tracking = false;
+unsigned long wind_zero_started = 0;
+int wind_zero_min = 0;
+int wind_zero_max = 0;
 uint8_t cc7_min = 0; // minimum transmitted volume, adjustable in setup
 // Only Note_on/Note_off own this snapshot; joystick selection is independent.
 struct ActiveNotes
 {
-    uint8_t notes[5];
+    uint8_t notes[4];
     uint8_t count;
     uint8_t channel;
 } active_notes = {};
@@ -103,9 +112,12 @@ void Midi_pitch_range(int semitones);  // comando pitch bend range
 void Volume_bar(void);
 void Pitch_bar(void);
 void Bar(int value, int row);
+void Load_settings(void);
+void Save_settings(void);
 
 void setup()
 {
+    Load_settings();
     // Setup display
     lcd.begin(8, 2);
 
@@ -175,6 +187,7 @@ void loop()
 {
     if (Process_menu())
     {
+        wind_zero_tracking = false;
         return;
     }
 
@@ -200,7 +213,8 @@ void loop()
         }
         else if (abs(pitch_sensor_value - pitch_sensor_value_0) >= 2 && abs(pitch_sensor_value - pitch_sensor_value_0) <= 20) // verifica se la variazione di pitch_sensor_value e' valida
         {
-            pitch_value_10bit = constrain(pitch_value_10bit_base + (pitch_sensor_value - pitch_sensor_value_base), 0, 1023);
+            const int pitch_delta = pitch_sensor_value - pitch_sensor_value_base;
+            pitch_value_10bit = constrain(pitch_value_10bit_base + (culisse_down ? -pitch_delta : pitch_delta), 0, 1023);
             pitch_sensor_value_0 = pitch_sensor_value;
 
             Pitch_bend(pitch_value_10bit);
@@ -213,7 +227,34 @@ void loop()
     }
 
     // Wind sensor (volume)
-    vol_value = constrain(map(analogRead(vol_pin) - vol_value_offset, 0, vol_upthr, 0, 127), 0, 127);
+    const int wind_raw = analogRead(vol_pin);
+    const unsigned long wind_now = millis();
+    if (abs(wind_raw - vol_value_offset) > wind_zero_threshold)
+    {
+        wind_zero_tracking = false;
+    }
+    else
+    {
+        if (!wind_zero_tracking || wind_raw < wind_zero_max - wind_zero_tolerance || wind_raw > wind_zero_min + wind_zero_tolerance)
+        {
+            wind_zero_tracking = true;
+            wind_zero_started = wind_now;
+            wind_zero_min = wind_raw;
+            wind_zero_max = wind_raw;
+        }
+        else
+        {
+            wind_zero_min = min(wind_zero_min, wind_raw);
+            wind_zero_max = max(wind_zero_max, wind_raw);
+            if (wind_now - wind_zero_started >= wind_zero_duration_ms)
+            {
+                vol_value_offset = (wind_zero_min + wind_zero_max) / 2;
+                wind_zero_tracking = false;
+                All_notes_off();
+            }
+        }
+    }
+    vol_value = constrain(map(wind_raw - vol_value_offset, 0, vol_upthr, 0, 127), 0, 127);
 
     // update display
     if (vol_value != displayed_volume && shell_state == RUN) // visualizza il valore del volume
@@ -289,7 +330,7 @@ void loop()
             shell_state = RIGHT;
             repeat_started = millis();
 
-            if (cluster < (int)(sizeof(chord) / 4 - 1))
+            if (cluster < chord_count - 1)
             {
                 ++cluster;
             }
@@ -356,7 +397,7 @@ void loop()
             if (millis() - repeat_started >= 300)
             {
                 repeat_started = millis();
-                if (cluster < (int)(sizeof(chord) / 4 - 1))
+                if (cluster < chord_count - 1)
                 {
                     ++cluster;
                 }
@@ -398,11 +439,11 @@ void Note_on(void)
     active_notes.channel = midi;
     active_notes.notes[active_notes.count++] = nota;
     Midi(144 + midi, nota, 127);
-    for (uint8_t i = 0; i < 4; ++i)
+    for (uint8_t i = 0; i < chord[cluster].count - 1; ++i)
     {
-        const uint8_t interval = chord[4 * cluster + i];
+        const int8_t interval = chord[cluster].intervals[i];
         const int note = nota + interval;
-        if (interval > 0 && note <= 127)
+        if (note >= 0 && note <= 127)
         {
             active_notes.notes[active_notes.count++] = note;
             Midi(144 + midi, note, 127);
@@ -465,6 +506,7 @@ bool Process_menu(void)
         }
         else
         {
+            Save_settings();
             menu = 0;
             Midi_pitch_range(pitch_range / 2);
             Reset_pitch();
@@ -497,7 +539,7 @@ bool Process_menu(void)
     }
     else if (digitalRead(down_pin) == LOW)
     {
-        if (menu < 4)
+        if (menu < 5)
         {
             ++menu;
         }
@@ -521,6 +563,10 @@ bool Process_menu(void)
         {
             --cc7_min;
         }
+        if (menu == 5)
+        {
+            culisse_down = false;
+        }
         changed = true;
     }
     else if (digitalRead(right_pin) == LOW)
@@ -541,6 +587,10 @@ bool Process_menu(void)
         {
             ++cc7_min;
         }
+        if (menu == 5)
+        {
+            culisse_down = true;
+        }
         changed = true;
     }
     if (changed)
@@ -552,9 +602,54 @@ bool Process_menu(void)
             Reset_pitch();
             Midi(176 + midi, 7, 0);
         }
-        Show_page(menu == 1 ? 11 : menu == 2 ? 2 : menu == 3 ? 3 : 14);
+        Show_page(menu == 1 ? 11 : menu == 2 ? 2 : menu == 3 ? 3 : menu == 4 ? 14 : 15);
     }
     return true;
+}
+
+// EEPROM record: marker, format version, range, channel, pitch bits, CC7 floor, direction, checksum.
+void Load_settings(void)
+{
+    uint8_t data[8];
+    uint8_t checksum = 0;
+    for (uint8_t i = 0; i < sizeof(data); ++i)
+    {
+        data[i] = EEPROM.read(i);
+        checksum ^= data[i];
+    }
+    // EEPROM is external state: reject erased, incomplete or invalid records.
+    if (data[0] != 0xA7 || data[1] != 1 || checksum != 0 || data[2] < 12 || data[2] > 120 || data[2] % 12 != 0 || data[3] > 15 || (data[4] != 7 && data[4] != 14) || data[5] > 127 || data[6] > 1)
+    {
+        return;
+    }
+    pitch_range = data[2];
+    midi = data[3];
+    pitch_bits = data[4];
+    cc7_min = data[5];
+    culisse_down = data[6];
+}
+
+void Save_settings(void)
+{
+    uint8_t data[] = {0xA7, 1, static_cast<uint8_t>(pitch_range), midi, static_cast<uint8_t>(pitch_bits), cc7_min, static_cast<uint8_t>(culisse_down), 0};
+    bool changed = false;
+    for (uint8_t i = 0; i < sizeof(data) - 1; ++i)
+    {
+        data[7] ^= data[i];
+    }
+    for (uint8_t i = 0; i < sizeof(data); ++i)
+    {
+        changed |= EEPROM.read(i) != data[i];
+    }
+    if (changed)
+    {
+        EEPROM.update(0, 0); // invalidate until every setting has been written
+        for (uint8_t i = 1; i < sizeof(data); ++i)
+        {
+            EEPROM.update(i, data[i]);
+        }
+        EEPROM.update(0, data[0]);
+    }
 }
 
 void Pitch_bend(uint16_t value_10bit)
@@ -576,8 +671,6 @@ void Pitch_bend(uint16_t value_10bit)
 // visualizzazioni
 void Show_page(int page)
 {
-    int u;
-    int v;
     char N;
     int Ottava;
     switch (page)
@@ -633,18 +726,21 @@ void Show_page(int page)
         lcd.print(Ottava);
         break;
 
-    case 5: // cluster
+    case 5: // cluster: ID and two tones per row, including the implicit root.
         lcd.clear();
-        lcd.print("chord:");
         lcd.print(cluster);
-        lcd.setCursor(0, 1); // (riga(dal basso verso l'alto), colonna (da sx a dx))
-        u = 0;
-        while (u <= 3)
+        lcd.print(":0");
+        for (uint8_t i = 0; i < chord[cluster].count - 1; ++i)
         {
-            v = chord[4 * cluster + u];
-            lcd.print(v);
-            lcd.print(",");
-            u++;
+            if (i == 1)
+            {
+                lcd.setCursor(0, 1);
+            }
+            else
+            {
+                lcd.print(" ");
+            }
+            lcd.print(static_cast<int>(chord[cluster].intervals[i]));
         }
         break;
 
@@ -698,6 +794,13 @@ void Show_page(int page)
         lcd.print(cc7_min);
         break;
 
+    case 15: // soft-pot direction
+        lcd.clear();
+        lcd.print("culisse");
+        lcd.setCursor(0, 1);
+        lcd.print(culisse_down ? "DOWN" : "UP");
+        break;
+
     case 13:                 // notes on
         lcd.setCursor(0, 0); // (riga(dal basso verso l'alto), colonna (da sx a dx))
         lcd.print("*");
@@ -723,7 +826,7 @@ void Volume_bar(void)
 
 void Pitch_bar(void)
 {
-    int j = pitch_value_10bit * 0.039f; // j=[0, 39]
+    int j = max(1, static_cast<int>(pitch_value_10bit * 0.039f)); // keep at least one visible pixel column
     Bar(j, 1);
 }
 

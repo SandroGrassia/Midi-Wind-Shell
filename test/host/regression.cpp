@@ -40,6 +40,7 @@ int main()
     std::fill(digital_inputs, digital_inputs + 16, HIGH);
     analog_inputs[central_pin] = 1023;
     setup();
+    assert(pitch_range == 48 && midi == 0 && pitch_bits == 14 && cc7_min == 0 && culisse_down);
     assert(message(224, 0, 64));
     Serial.bytes.clear();
 
@@ -76,16 +77,16 @@ int main()
 
     // All chord tones close on the same loop; a new breath starts immediately.
     nota = 60;
-    cluster = 41;
+    cluster = 31;
     analog_inputs[vol_pin] = 800;
     tick();
-    assert(active_notes.count == 5);
+    assert(active_notes.count == 4);
     analog_inputs[vol_pin] = 0;
     Serial.bytes.clear();
     tick();
-    assert(Serial.bytes.size() == 18);
+    assert(Serial.bytes.size() == 15);
     assert(Serial.bytes[0] == 176 && Serial.bytes[1] == 7 && Serial.bytes[2] == 0);
-    for (int n = 60; n <= 64; ++n)
+    for (int n : {60, 64, 67, 70})
     {
         assert(message(128, n, 0));
     }
@@ -95,7 +96,7 @@ int main()
     tick();
     assert(message(144, 60, 127));
     assert(!message(128, 60, 0));
-    assert(active_notes.count == 5 && wind_state == 1);
+    assert(active_notes.count == 4 && wind_state == 1);
     Serial.bytes.clear();
     tick(100);
     assert(!message(128, 60, 0));
@@ -104,7 +105,7 @@ int main()
     // Note Off uses exact chord snapshot and original channel.
     Note_off();
     nota = 60;
-    cluster = 41;
+    cluster = 31;
     midi = 2;
     Note_on();
     nota = 90;
@@ -112,24 +113,60 @@ int main()
     midi = 3;
     Serial.bytes.clear();
     Note_off();
-    for (int n = 60; n <= 64; ++n)
+    for (int n : {60, 64, 67, 70})
     {
         assert(message(130, n, 0));
     }
-    assert(Serial.bytes.size() == 15);
+    assert(Serial.bytes.size() == 12);
     Note_off();
-    assert(Serial.bytes.size() == 15);
+    assert(Serial.bytes.size() == 12);
+
+    // Major triad inversions keep the played root and lower the other degrees.
+    midi = 0;
+    nota = 60;
+    cluster = 14;
+    Serial.bytes.clear();
+    Note_on();
+    assert((Serial.bytes == std::vector<uint8_t>{144, 60, 127, 144, 52, 127, 144, 55, 127}));
+    Note_off();
+    cluster = 15;
+    Serial.bytes.clear();
+    Note_on();
+    assert((Serial.bytes == std::vector<uint8_t>{144, 60, 127, 144, 64, 127, 144, 55, 127}));
+    Note_off();
+    // Low and high boundaries omit only tones beyond the MIDI range.
+    cluster = 14;
+    nota = 4;
+    Serial.bytes.clear();
+    Note_on();
+    assert((Serial.bytes == std::vector<uint8_t>{144, 4, 127}));
+    Note_off();
+    cluster = 31;
+    nota = 120;
+    Serial.bytes.clear();
+    Note_on();
+    assert((Serial.bytes == std::vector<uint8_t>{144, 120, 127, 144, 124, 127, 144, 127, 127}));
+    Note_off();
 
     // Every selectable chord at every root produces valid matched MIDI notes.
     for (int root = 0; root < 128; ++root)
     {
-        for (int c = 0; c < 65; ++c)
+        for (int c = 0; c < chord_count; ++c)
         {
             nota = root;
             cluster = c;
             Serial.bytes.clear();
             Note_on();
             const size_t count = active_notes.count;
+            assert(count >= 1 && count <= 4);
+            assert(message(144 + midi, root, 127));
+            for (size_t i = 0; i < count; ++i)
+            {
+                for (size_t j = i + 1; j < count; ++j)
+                {
+                    assert(active_notes.notes[i] != active_notes.notes[j]);
+                }
+            }
             Note_off();
             assert(Serial.bytes.size() == count * 6);
             for (size_t i = 0; i < count; ++i)
@@ -183,7 +220,6 @@ int main()
     tick(201);
     tick(201);
     tick(201);
-    tick(201);
     digital_inputs[down_pin] = HIGH;
     assert(menu == 4);
     digital_inputs[left_pin] = LOW;
@@ -230,5 +266,137 @@ int main()
         assert(message(176 + channel, 6, 0));
         assert(message(128 + channel, 60, 0));
     }
-    std::cout << "PASS: note tracking, release, reattack, 8320 root/chord combinations, menu, CC7 minimum, channel and pitch reset\n";
+    // The pitch bar remains visible throughout the entire ADC range.
+    for (int value = 0; value <= 1023; ++value)
+    {
+        pitch_value_10bit = value;
+        lcd.bar_pixels = 0;
+        Pitch_bar();
+        assert(lcd.bar_pixels >= 1 && lcd.bar_pixels <= 39);
+    }
+    Reset_pitch();
+    analog_inputs[pitch_pin] = 500;
+    tick();
+    analog_inputs[pitch_pin] = 510;
+    Serial.bytes.clear();
+    tick();
+    assert(pitch_value_10bit == 502 && message(225, 96, 62));
+    analog_inputs[pitch_pin] = 490;
+    tick();
+    assert(pitch_value_10bit == 522);
+    analog_inputs[pitch_pin] = 0;
+    tick();
+    assert(pitch_sensor_status == 0 && pitch_value_10bit == 522);
+
+    // Recalibrate only after five full seconds of stable near-zero pressure.
+    wind_zero_tracking = false;
+    analog_inputs[vol_pin] = 12;
+    tick();
+    tick(4999);
+    assert(vol_value_offset == 0);
+    Serial.bytes.clear();
+    tick();
+    assert(vol_value_offset == 12 && vol_value == 0);
+    for (int note = 0; note < 128; ++note)
+    {
+        assert(message(129, note, 0));
+    }
+
+    // Accept bounded sensor noise and negative drift relative to the baseline.
+    analog_inputs[vol_pin] = 4;
+    tick();
+    analog_inputs[vol_pin] = 6;
+    tick(2500);
+    analog_inputs[vol_pin] = 5;
+    tick(2500);
+    assert(vol_value_offset == 5);
+
+    // Motion or leaving the near-zero band restarts the full interval.
+    analog_inputs[vol_pin] = 10;
+    tick();
+    tick(4000);
+    analog_inputs[vol_pin] = 13;
+    tick();
+    tick(1000);
+    assert(vol_value_offset == 5);
+    analog_inputs[vol_pin] = 100;
+    tick(6000);
+    assert(vol_value_offset == 5);
+    analog_inputs[vol_pin] = 13;
+    tick();
+    tick(4999);
+    assert(vol_value_offset == 5);
+    tick();
+    assert(vol_value_offset == 13 && vol_value == 0 && active_notes.count == 0);
+
+    // Time spent in setup cannot count as stable pressure observation.
+    analog_inputs[vol_pin] = 18;
+    tick();
+    menu = 1;
+    tick(6000);
+    menu = 0;
+    tick();
+    assert(vol_value_offset == 13);
+    tick(5000);
+    assert(vol_value_offset == 18);
+
+    // Fifth menu item, both directions, upper navigation bound and save on exit.
+    center(false);
+    center(true);
+    center(false);
+    digital_inputs[down_pin] = LOW;
+    for (int i = 0; i < 5; ++i)
+    {
+        tick(201);
+    }
+    digital_inputs[down_pin] = HIGH;
+    assert(menu == 5);
+    digital_inputs[left_pin] = LOW;
+    tick(201);
+    digital_inputs[left_pin] = HIGH;
+    assert(!culisse_down);
+    digital_inputs[right_pin] = LOW;
+    tick(201);
+    digital_inputs[right_pin] = HIGH;
+    assert(culisse_down);
+    digital_inputs[left_pin] = LOW;
+    tick(201);
+    digital_inputs[left_pin] = HIGH;
+    pitch_range = 120;
+    midi = 15;
+    pitch_bits = 7;
+    cc7_min = 127;
+    center(true);
+    assert(menu == 0);
+    const unsigned int saved_writes = EEPROM.writes;
+    Save_settings();
+    assert(EEPROM.writes == saved_writes);
+    pitch_range = 48;
+    midi = 0;
+    pitch_bits = 14;
+    cc7_min = 0;
+    culisse_down = true;
+    setup();
+    assert(pitch_range == 120 && midi == 15 && pitch_bits == 7 && cc7_min == 127 && !culisse_down);
+    analog_inputs[pitch_pin] = 500;
+    tick();
+    analog_inputs[pitch_pin] = 510;
+    Serial.bytes.clear();
+    tick();
+    assert(pitch_value_10bit == 522 && message(239, 0, 65));
+    analog_inputs[pitch_pin] = 490;
+    tick();
+    assert(pitch_value_10bit == 502);
+
+    // Corrupt or interrupted EEPROM saves must leave the runtime defaults intact.
+    EEPROM.bytes[7] ^= 1;
+    pitch_range = 48;
+    Load_settings();
+    assert(pitch_range == 48);
+    Save_settings();
+    EEPROM.bytes[0] = 0;
+    midi = 0;
+    Load_settings();
+    assert(midi == 0);
+    std::cout << "PASS: note tracking, release, reattack, all root/chord combinations, five-item menu, CC7 minimum, culisse, EEPROM persistence, pitch visibility, automatic pressure zero and Note Off\n";
 }
