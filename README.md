@@ -39,7 +39,9 @@ A five-way joystick selects the root note and note cluster. It also lets you con
 <img width="400" src="doc/assets/images/joystick.jpg">
 </p>
 
-## Current source changes (not yet released)
+## v3.7 - 2026-11-30
+
+Download [v3.7.hex](firmware/v3.7.hex) for Arduino Mini ATmega168.
 
 The chord catalogue now contains single-note mode, twelve dyads, six triad types and ten four-note chord types with inversions. Playback is limited to four notes including the played root. Signed semitone distances support voicings below the root. See the [complete chord catalogue](doc/chord-catalogue.md) for selection IDs, intervals and LCD layout. This replaces the previous cluster numbering.
 
